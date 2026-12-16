@@ -288,18 +288,19 @@ function renderInputs(container) {
                         <div class="grid grid-cols-2 gap-4">
                             <div>
                                 <label class="text-xs text-stone-500">Tax Rate (%)</label>
-                                <input type="number" value="${appState.taxRate}" oninput="appState.taxRate=parseFloat(this.value)" class="input-field w-full p-2 rounded">
+                                <input type="number" value="${appState.taxRate}" oninput="appState.taxRate=parseFloat(this.value)||0; document.getElementById('calc-t').value=appState.taxRate" class="input-field w-full p-2 rounded">
                             </div>
                             <div>
                                 <label class="text-xs text-stone-500">Inflation Rate (%)</label>
-                                <input type="number" value="${appState.inflationRate}" oninput="appState.inflationRate=parseFloat(this.value)" class="input-field w-full p-2 rounded">
+                                <input type="number" value="${appState.inflationRate}" oninput="appState.inflationRate=parseFloat(this.value)||0" class="input-field w-full p-2 rounded">
                             </div>
                         </div>
                         <div>
                             <label class="text-xs text-stone-500">Salvage Value (End of Project)</label>
-                            <input type="number" value="${appState.salvageValue}" oninput="appState.salvageValue=parseFloat(this.value)" class="input-field w-full p-2 rounded text-amber-500 font-bold">
-                            <p class="text-[10px] text-stone-500 mt-1">This amount will be added to the final year's cash flow.</p>
+                            <input type="number" value="${appState.salvageValue}" oninput="appState.salvageValue=parseFloat(this.value)||0" class="input-field w-full p-2 rounded text-amber-500 font-bold">
+                            <p class="text-[10px] text-stone-500 mt-1">This amount (after tax) will be added to the final year's cash flow.</p>
                         </div>
+                        <p class="text-[10px] text-stone-500 leading-relaxed">Enter cash flows in the planner as nominal, after-tax amounts. The tax rate feeds the WACC calculator's debt tax shield; inflation is used to show the real IRR.</p>
                     </div>
                 </div>
             </div>
@@ -359,8 +360,8 @@ function renderPlanner(container) {
                             <button onclick="toggleWaccModal()" class="text-xs text-amber-500 flex items-center gap-1 hover:text-amber-400"><i class="ph-bold ph-calculator"></i> Calculator</button>
                         </div>
                         <div class="flex items-center gap-2">
-                            <input type="number" id="inp-rate" value="${appState.wacc}" step="0.1" class="input-field w-24 p-2 rounded text-center font-bold text-amber-500" oninput="updateCalculation()">
-                            <input type="range" min="0" max="30" step="0.1" value="${appState.wacc}" class="flex-1" oninput="document.getElementById('inp-rate').value=this.value; updateCalculation()">
+                            <input type="number" id="inp-rate" value="${appState.wacc}" step="0.1" class="input-field w-24 p-2 rounded text-center font-bold text-amber-500" oninput="document.getElementById('inp-rate-range').value=this.value; updateCalculation()">
+                            <input type="range" id="inp-rate-range" min="0" max="30" step="0.1" value="${appState.wacc}" class="flex-1" oninput="document.getElementById('inp-rate').value=this.value; updateCalculation()">
                         </div>
                     </div>
 
@@ -399,6 +400,7 @@ function renderPlanner(container) {
                     <div>
                         <div class="text-[10px] text-stone-500 uppercase font-bold tracking-wider">IRR</div>
                         <div id="res-irr" class="text-2xl font-bold text-white font-mono">--</div>
+                        <div id="res-real-irr" class="text-[10px] text-stone-500 mt-1"></div>
                     </div>
                 </div>
             </div>
@@ -451,7 +453,7 @@ function renderPlanner(container) {
 
             <div class="bg-[#1c1917] border border-[#292524] p-4 rounded-lg">
                 <div class="flex justify-between items-start">
-                    <span class="text-xs text-stone-500 font-bold uppercase">ROI (Total)</span>
+                    <span class="text-xs text-stone-500 font-bold uppercase">ROI (Total, Undiscounted)</span>
                     <i class="ph ph-percent text-amber-600"></i>
                 </div>
                 <div id="res-roi" class="text-xl font-bold text-white mt-1">--</div>
@@ -622,7 +624,7 @@ function updateFlow(index, value) {
 }
 
 function updateCalculation() {
-    appState.investment = parseFloat(document.getElementById('inp-investment').value) || 0;
+    appState.investment = Math.max(0, parseFloat(document.getElementById('inp-investment').value) || 0);
     appState.wacc = parseFloat(document.getElementById('inp-rate').value) || 0;
     
     // Sidebar update
@@ -675,35 +677,54 @@ function updateCalculation() {
         cumEl.innerText = num(cumulativePV);
         cumEl.className = `p-4 font-mono font-bold ${cumulativePV >= 0 ? 'text-amber-400' : 'text-red-400'}`;
 
-        if (payback === null && cumulative >= 0) payback = (year - 1) + (-prevCum / cf);
-        if (dPayback === null && cumulativePV >= 0) dPayback = (year - 1) + (-prevCumPV / pv);
+        if (payback === null && cumulative >= 0) payback = cf > 0 ? (year - 1) + (-prevCum / cf) : year - 1;
+        if (dPayback === null && cumulativePV >= 0) dPayback = pv > 0 ? (year - 1) + (-prevCumPV / pv) : year - 1;
 
         chartLabels.push(`Y${year}`);
         chartData.push(cumulativePV);
     }
 
     const irr = calculateIRR([-appState.investment, ...flows.slice(0, appState.years)]);
-    const pi = (npv + appState.investment) / (appState.investment || 1); 
-    const roi = appState.investment > 0 ? ((totalCashIn - appState.investment) / appState.investment) * 100 : 0;
+    const pi = appState.investment > 0 ? (npv + appState.investment) / appState.investment : null;
+    const roi = appState.investment > 0 ? ((totalCashIn - appState.investment) / appState.investment) * 100 : 0; // undiscounted
 
     renderResults(npv, irr, payback, dPayback, pi, roi);
     renderChart(chartLabels, chartData);
     renderSensitivity(flows, appState.years, appState.investment);
 }
 
+// IRR: Newton's method with a bisection fallback. Returns null when no sign change exists
+// (no IRR), and flags flows that change sign more than once (more than one IRR possible).
 function calculateIRR(values) {
+    const npvAt = (r) => values.reduce((acc, v, j) => acc + v / Math.pow(1 + r, j), 0);
     let rate = 0.1;
-    for (let i = 0; i < 1000; i++) {
+    for (let i = 0; i < 100; i++) {
         let npv = 0, d = 0;
         for (let j = 0; j < values.length; j++) {
             npv += values[j] / Math.pow(1 + rate, j);
             d -= (j * values[j]) / Math.pow(1 + rate, j + 1);
         }
-        let newRate = rate - npv / d;
-        if (Math.abs(newRate - rate) < 1e-6) return newRate * 100;
+        if (d === 0 || !isFinite(npv)) break;
+        const newRate = rate - npv / d;
+        if (!isFinite(newRate) || newRate <= -0.9999) break;
+        if (Math.abs(newRate - rate) < 1e-7) return newRate * 100;
         rate = newRate;
     }
-    return null;
+    // Bisection between -99% and 1000%
+    let lo = -0.99, hi = 10, fLo = npvAt(lo), fHi = npvAt(hi);
+    if (fLo * fHi > 0) return null;
+    for (let i = 0; i < 200; i++) {
+        const mid = (lo + hi) / 2, fMid = npvAt(mid);
+        if (Math.abs(fMid) < 1e-7) return mid * 100;
+        if (fLo * fMid < 0) { hi = mid; fHi = fMid; } else { lo = mid; fLo = fMid; }
+    }
+    return ((lo + hi) / 2) * 100;
+}
+
+function signChanges(values) {
+    let n = 0, prev = 0;
+    values.forEach(v => { if (v !== 0) { if (prev !== 0 && Math.sign(v) !== Math.sign(prev)) n++; prev = v; } });
+    return n;
 }
 
 function renderResults(npv, irr, payback, dPayback, pi, roi) {
@@ -712,21 +733,30 @@ function renderResults(npv, irr, payback, dPayback, pi, roi) {
     document.getElementById('res-npv').innerText = fmt(npv);
     document.getElementById('res-npv').className = `text-2xl font-bold font-mono ${npv >= 0 ? 'text-amber-400' : 'text-red-400'}`;
     
-    document.getElementById('res-irr').innerText = irr ? irr.toFixed(2) + '%' : 'N/A';
-    document.getElementById('res-irr').className = `text-2xl font-bold font-mono ${irr >= appState.wacc ? 'text-amber-400' : 'text-red-400'}`;
+    const hasIrr = irr !== null && isFinite(irr);
+    document.getElementById('res-irr').innerText = hasIrr ? irr.toFixed(2) + '%' : 'N/A';
+    document.getElementById('res-irr').className = `text-2xl font-bold font-mono ${hasIrr && irr >= appState.wacc ? 'text-amber-400' : 'text-red-400'}`;
+    const realEl = document.getElementById('res-real-irr');
+    if (realEl) {
+        const infl = (appState.inflationRate || 0) / 100;
+        const real = hasIrr ? ((1 + irr / 100) / (1 + infl) - 1) * 100 : null;
+        const multi = signChanges([-appState.investment, ...appState.scenarioFlows[appState.currentScenarioIndex].slice(0, appState.years)]) > 1;
+        realEl.innerText = (hasIrr ? `Real IRR ${real.toFixed(2)}% at ${(infl * 100).toFixed(1)}% inflation` : '') + (multi ? ' · cash flows change sign more than once, so IRR may not be unique' : '');
+    }
 
-    document.getElementById('res-payback').innerText = payback ? payback.toFixed(2) + ' Yrs' : '> ' + appState.years + ' Yrs';
-    document.getElementById('res-dpayback').innerText = dPayback ? dPayback.toFixed(2) + ' Yrs' : 'Never';
-    document.getElementById('res-pi').innerText = pi.toFixed(2) + 'x';
+    // Payback can legitimately be 0 years, so test for null rather than truthiness
+    document.getElementById('res-payback').innerText = payback !== null ? payback.toFixed(2) + ' Yrs' : '> ' + appState.years + ' Yrs';
+    document.getElementById('res-dpayback').innerText = dPayback !== null ? dPayback.toFixed(2) + ' Yrs' : 'Never';
+    document.getElementById('res-pi').innerText = pi !== null ? pi.toFixed(2) + 'x' : 'N/A';
     document.getElementById('res-roi').innerText = roi.toFixed(1) + '%';
 
     const badge = document.getElementById('decision-badge');
     const reason = document.getElementById('decision-reason');
 
-    if (npv > 0) {
+    if (npv >= 0) {
         badge.innerHTML = `<i class="ph-bold ph-check-circle"></i> PROJECT VIABLE`;
         badge.className = "inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold bg-amber-900/30 text-amber-400 border border-amber-900 mb-2";
-        reason.innerHTML = `Project creates <strong class="text-white">${fmt(npv)}</strong> in value. Returns (${irr ? irr.toFixed(1)+'%' : 'N/A'}) exceed cost of capital.`;
+        reason.innerHTML = `Project creates <strong class="text-white">${fmt(npv)}</strong> in value at a ${appState.wacc}% cost of capital.` + (hasIrr ? ` IRR of ${irr.toFixed(1)}% exceeds it.` : '');
     } else {
         badge.innerHTML = `<i class="ph-bold ph-x-circle"></i> REJECT PROJECT`;
         badge.className = "inline-flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-bold bg-red-900/30 text-red-400 border border-red-900 mb-2";
@@ -767,7 +797,9 @@ function renderSensitivity(flows, years, inv) {
 
 // WACC Modal
 function toggleWaccModal() {
-    document.getElementById('wacc-modal').classList.toggle('hidden');
+    const modal = document.getElementById('wacc-modal');
+    if (modal.classList.contains('hidden')) document.getElementById('calc-t').value = appState.taxRate;
+    modal.classList.toggle('hidden');
     calcWaccPreview();
 }
 
@@ -790,6 +822,8 @@ function applyWacc() {
     const val = parseFloat(txt);
     if (!isNaN(val)) {
         document.getElementById('inp-rate').value = val;
+        const range = document.getElementById('inp-rate-range');
+        if (range) range.value = val;
         toggleWaccModal();
         updateCalculation();
     }
