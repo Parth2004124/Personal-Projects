@@ -713,6 +713,7 @@ function calculateIRR(values) {
     // Bisection between -99% and 1000%
     let lo = -0.99, hi = 10, fLo = npvAt(lo), fHi = npvAt(hi);
     if (fLo * fHi > 0) return null;
+    if (values.every(v => v === 0)) return null; // NPV is zero at every rate: no IRR
     for (let i = 0; i < 200; i++) {
         const mid = (lo + hi) / 2, fMid = npvAt(mid);
         if (Math.abs(fMid) < 1e-7) return mid * 100;
