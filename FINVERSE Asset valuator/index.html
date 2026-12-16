@@ -103,11 +103,14 @@
         const CURRENCIES = ["USD", "EUR", "GBP", "JPY", "CNY", "AUD", "SGD", "INR"];
 
         // --- Helpers ---
+        // Daily volatility: standard deviation of daily log returns (not the spread of rate levels)
         const calculateVolatility = (ratesArray) => {
-            if (!ratesArray || ratesArray.length < 2) return 0;
-            const mean = ratesArray.reduce((a, b) => a + b, 0) / ratesArray.length;
-            const variance = ratesArray.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / ratesArray.length;
-            return Math.sqrt(variance) / mean; 
+            if (!ratesArray || ratesArray.length < 3) return 0;
+            const rets = [];
+            for (let i = 1; i < ratesArray.length; i++) rets.push(Math.log(ratesArray[i] / ratesArray[i - 1]));
+            const mean = rets.reduce((a, b) => a + b, 0) / rets.length;
+            const variance = rets.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / (rets.length - 1);
+            return Math.sqrt(variance);
         };
 
         const getRiskScore = (volatility) => {
@@ -122,6 +125,7 @@
         };
 
         // --- Mock Data for Demo ---
+        // Demo rates are fixed sample values quoted in INR (ratesCurrency); they are re-fetched if the reporting currency changes
         const MOCK_ASSETS = [
             {
                 id: 'demo-1',
@@ -135,6 +139,7 @@
                 valuationBasis: 'IAS21',
                 monetary: true,
                 manualOverrideRate: null,
+                ratesCurrency: 'INR',
                 treatment: "Closing Rate (IAS 21)",
                 rates: {
                     purchaseSpot: 81.50,
@@ -156,6 +161,7 @@
                 valuationBasis: 'HISTORICAL',
                 monetary: false,
                 manualOverrideRate: null,
+                ratesCurrency: 'INR',
                 treatment: "Historical Rate (IAS 21)",
                 rates: {
                     purchaseSpot: 85.20,
@@ -177,7 +183,8 @@
                 valuationBasis: 'IAS21',
                 monetary: false,
                 manualOverrideRate: null,
-                treatment: "Historical Rate (IAS 21)",
+                ratesCurrency: 'INR',
+                treatment: "Closing Rate (IAS 21.47)",
                 rates: {
                     purchaseSpot: 102.50,
                     closingRate: 105.80,
@@ -198,6 +205,7 @@
                 valuationBasis: 'CLOSING',
                 monetary: true,
                 manualOverrideRate: null,
+                ratesCurrency: 'INR',
                 treatment: "Closing Rate (IAS 21)",
                 rates: {
                     purchaseSpot: 0.56,
@@ -218,6 +226,8 @@
                 currency: 'AUD',
                 valuationBasis: 'MANUAL',
                 manualOverrideRate: 54.00, // Manual Lock
+                ratesCurrency: 'INR',
+                manualCurrency: 'INR',
                 monetary: false,
                 treatment: "Historical Rate (IAS 21)",
                 rates: {
@@ -231,12 +241,16 @@
         ];
 
         // --- API Layer ---
-        const fetchFXData = async (base, target, purchaseDate) => {
+        const fetchFXData = async (base, target, purchaseDate, asOfDate) => {
+            if (base === target) {
+                return { purchaseSpot: 1, closingRate: 1, avg7: 1, avg30: 1, volatility: 0, purchaseFallback: false };
+            }
             try {
-                const today = new Date();
+                // Closing rate is the last published rate on or before the reporting date
+                const today = asOfDate ? new Date(asOfDate) : new Date();
                 const endDate = today.toISOString().split('T')[0];
-                const date30DaysAgo = new Date();
-                date30DaysAgo.setDate(today.getDate() - 35);
+                const date30DaysAgo = new Date(today);
+                date30DaysAgo.setDate(today.getDate() - 45); // ~30 business days
                 const startDate = date30DaysAgo.toISOString().split('T')[0];
 
                 let purchaseSpot = 0;
@@ -251,7 +265,8 @@
                 const seriesResp = await fetch(`https://api.frankfurter.app/${startDate}..${endDate}?from=${base}&to=${target}`);
                 const seriesData = await seriesResp.json();
                 
-                const rates = Object.values(seriesData.rates).map(r => r[target]);
+                const rates = Object.keys(seriesData.rates || {}).sort().map(d => seriesData.rates[d][target]);
+                if (rates.length === 0) throw new Error("No rates returned for " + base + "/" + target);
                 const closingRate = rates[rates.length - 1];
                 
                 const last7 = rates.slice(-7);
@@ -263,6 +278,7 @@
 
                 return {
                     purchaseSpot: purchaseSpot || closingRate,
+                    purchaseFallback: !purchaseSpot, // historical rate unavailable; closing rate used instead
                     closingRate,
                     avg7,
                     avg30,
@@ -278,6 +294,11 @@
 
         const Dashboard = ({ reportingCurrency, dashboardData, reportingDate, isLocked }) => (
             <div className="space-y-6 animate-fadeIn">
+                {dashboardData.staleCount > 0 && (
+                    <div className="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-sm">
+                        {dashboardData.staleCount} asset(s) still carry rates quoted for another currency, so totals are not reliable. Use "Refresh rates".
+                    </div>
+                )}
                 {/* Top KPIs */}
                 <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
                     <div className="glass-card p-4 rounded-xl border-l-4 border-blue-500">
@@ -287,15 +308,16 @@
                         </div>
                     </div>
                     <div className="glass-card p-4 rounded-xl border-l-4 border-indigo-500">
-                        <h3 className="text-xs font-bold text-slate-400 uppercase">Implied FX Translation Reserve</h3>
+                        <h3 className="text-xs font-bold text-slate-400 uppercase">Unrealised FX Difference</h3>
                         <div className={`text-2xl font-bold mt-1 ${dashboardData.translationImpact >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
                             {dashboardData.translationImpact >= 0 ? '+' : ''} 
                             {dashboardData.translationImpact.toLocaleString(undefined, { maximumFractionDigits: 0 })}
                         </div>
-                        <p className="text-[10px] text-slate-400 mt-1">Vs Historical Cost Basis</p>
+                        <p className="text-[10px] text-slate-400 mt-1">Reported value vs. translation at historical rates</p>
                     </div>
                     <div className="glass-card p-4 rounded-xl border-l-4 border-amber-500">
                         <h3 className="text-xs font-bold text-slate-400 uppercase">High Volatility Assets</h3>
+                        <p className="text-[10px] text-slate-400">Daily FX volatility ≥ 1.5%</p>
                         <div className="text-2xl font-bold text-slate-800 mt-1">
                             {dashboardData.highRiskCount} <span className="text-sm font-normal text-slate-400">/ {dashboardData.assetCount}</span>
                         </div>
@@ -315,20 +337,20 @@
                         <h3 className="font-bold text-slate-700 flex items-center gap-2">
                             <Icons.Activity size={18} /> FX Sensitivity Simulation
                         </h3>
-                        <span className="text-xs bg-slate-200 px-2 py-1 rounded text-slate-600">Impact on Total Equity</span>
+                        <span className="text-xs bg-slate-200 px-2 py-1 rounded text-slate-600">Total reported value; only items at current rates move</span>
                     </div>
                     <div className="p-6">
                         <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
                             {/* Negative Shock */}
                             <div className="space-y-4">
                                 <div className="flex justify-between items-center text-sm">
-                                    <span className="text-slate-500">FX Strengthens 5%</span>
+                                    <span className="text-slate-500">Foreign currencies +5% vs {reportingCurrency}</span>
                                     <span className="font-mono font-bold text-emerald-600">
                                         {(dashboardData.sensitivity.plus5).toLocaleString(undefined, {maximumFractionDigits:0})}
                                     </span>
                                 </div>
                                 <div className="flex justify-between items-center text-sm">
-                                    <span className="text-slate-500">FX Strengthens 1%</span>
+                                    <span className="text-slate-500">Foreign currencies +1% vs {reportingCurrency}</span>
                                     <span className="font-mono font-bold text-emerald-600">
                                         {(dashboardData.sensitivity.plus1).toLocaleString(undefined, {maximumFractionDigits:0})}
                                     </span>
@@ -346,13 +368,13 @@
                             {/* Positive Shock */}
                             <div className="space-y-4">
                                 <div className="flex justify-between items-center text-sm">
-                                    <span className="text-slate-500">FX Weakens 1%</span>
+                                    <span className="text-slate-500">Foreign currencies −1% vs {reportingCurrency}</span>
                                     <span className="font-mono font-bold text-red-600">
                                         {(dashboardData.sensitivity.minus1).toLocaleString(undefined, {maximumFractionDigits:0})}
                                     </span>
                                 </div>
                                 <div className="flex justify-between items-center text-sm">
-                                    <span className="text-slate-500">FX Weakens 5%</span>
+                                    <span className="text-slate-500">Foreign currencies −5% vs {reportingCurrency}</span>
                                     <span className="font-mono font-bold text-red-600">
                                         {(dashboardData.sensitivity.minus5).toLocaleString(undefined, {maximumFractionDigits:0})}
                                     </span>
@@ -371,6 +393,7 @@
                 return assets.reduce((sum, asset) => sum + calculateValuation(asset).value, 0);
             }, [assets, calculateValuation]);
 
+            const csv = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
             const exportToCSV = () => {
                 if (assets.length === 0) return;
                 
@@ -385,9 +408,9 @@
                     const val = calculateValuation(asset);
                     return [
                         asset.id,
-                        `"${asset.name}"`, 
-                        `"${asset.entity}"`,
-                        `"${asset.country}"`,
+                        csv(asset.name),
+                        csv(asset.entity),
+                        csv(asset.country),
                         asset.assetType,
                         asset.monetary ? 'Monetary' : 'Non-Monetary',
                         asset.purchaseDate,
@@ -404,7 +427,7 @@
                     + headers.join(",") + "\n" 
                     + rows.map(e => e.join(",")).join("\n");
 
-                const encodedUri = encodeURI(csvContent);
+                const encodedUri = "data:text/csv;charset=utf-8," + encodeURIComponent(csvContent.slice("data:text/csv;charset=utf-8,".length));
                 const link = document.createElement("a");
                 link.setAttribute("href", encodedUri);
                 link.setAttribute("download", `finverse_asset_registry_${new Date().toISOString().split('T')[0]}.csv`);
@@ -518,6 +541,12 @@
                                                     <td className="p-4 text-right">
                                                         <div className="font-mono font-bold text-blue-600">{val.rateUsed.toFixed(4)}</div>
                                                         <div className="text-[10px] text-slate-400">{val.method}</div>
+                                                        {(asset.ratesCurrency && asset.ratesCurrency !== reportingCurrency) && (
+                                                            <div className="text-[10px] text-amber-600 font-bold">Rates quoted for {asset.ratesCurrency}</div>
+                                                        )}
+                                                        {asset.rates.purchaseFallback && (
+                                                            <div className="text-[10px] text-amber-600">Historical rate unavailable</div>
+                                                        )}
                                                     </td>
                                                     <td className="p-4 text-right font-bold text-slate-900">
                                                         {val.value.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2})}
@@ -587,7 +616,7 @@
                 if (!form.carryingValueFC || !form.name) return;
                 
                 setLoading(true);
-                const fxData = await fetchFXData(form.currency, reportingCurrency, form.purchaseDate);
+                const fxData = await fetchFXData(form.currency, reportingCurrency, form.purchaseDate, reportingDate);
                 setLoading(false);
 
                 if (fxData) {
@@ -600,7 +629,9 @@
                         rates: fxData,
                         valuationBasis: form.valuationBasis,
                         manualOverrideRate: form.valuationBasis === 'MANUAL' ? parseFloat(form.manualRate) : null,
-                        treatment: typeDef.monetary ? "Closing Rate (IAS 21)" : "Historical Rate (IAS 21)"
+                        manualCurrency: form.valuationBasis === 'MANUAL' ? reportingCurrency : null,
+                        ratesCurrency: reportingCurrency,
+                        treatment: typeDef.monetary ? "Closing Rate (IAS 21)" : (form.assetType === 'GOODWILL' ? "Closing Rate (IAS 21.47)" : "Historical Rate (IAS 21)")
                     };
                     setAssets(prev => [...prev, newAsset]);
                     setForm({ ...form, name: "", carryingValueFC: "" }); // Clear inputs
@@ -611,37 +642,60 @@
 
             const toggleLock = () => setIsLocked(!isLocked);
 
+            // Re-fetch every asset's rates for the current reporting currency and date
+            const [refreshNote, setRefreshNote] = useState('');
+            const refreshRates = useCallback(async (currency, asOf) => {
+                setLoading(true);
+                setRefreshNote('');
+                let failed = 0;
+                const updated = await Promise.all(assets.map(async (a) => {
+                    const fx = await fetchFXData(a.currency, currency, a.purchaseDate, asOf);
+                    if (!fx) { failed++; return a; }
+                    return { ...a, rates: fx, ratesCurrency: currency };
+                }));
+                setAssets(updated);
+                setLoading(false);
+                setRefreshNote(failed ? `${failed} asset(s) could not be refreshed (rate service unreachable).` : `Rates refreshed for ${currency} as of ${formatDate(asOf)}.`);
+            }, [assets]);
+
+            const changeCurrency = (c) => {
+                setReportingCurrency(c);
+                refreshRates(c, reportingDate);
+            };
+
             // --- Logic Engine (IAS 21 + Overrides) ---
+            // Each result says whether the value moves with current exchange rates (exposed),
+            // which drives the sensitivity panel.
             const calculateValuation = useCallback((asset) => {
                 // 1. Explicit Rate Selection
                 if (asset.valuationBasis === 'MANUAL' && asset.manualOverrideRate) {
-                    return { rateUsed: asset.manualOverrideRate, value: asset.carryingValueFC * asset.manualOverrideRate, method: "Manual Override" };
+                    if (!asset.manualCurrency || asset.manualCurrency === reportingCurrency) {
+                        return { rateUsed: asset.manualOverrideRate, value: asset.carryingValueFC * asset.manualOverrideRate, method: "Manual Override", exposed: false };
+                    }
+                    // A manual rate entered against another reporting currency no longer applies
                 }
                 if (asset.valuationBasis === 'HISTORICAL') {
-                    return { rateUsed: asset.rates.purchaseSpot, value: asset.carryingValueFC * asset.rates.purchaseSpot, method: "Historical Spot" };
+                    return { rateUsed: asset.rates.purchaseSpot, value: asset.carryingValueFC * asset.rates.purchaseSpot, method: "Historical Spot", exposed: false };
                 }
                 if (asset.valuationBasis === 'CLOSING') {
-                    return { rateUsed: asset.rates.closingRate, value: asset.carryingValueFC * asset.rates.closingRate, method: "Closing Spot" };
+                    return { rateUsed: asset.rates.closingRate, value: asset.carryingValueFC * asset.rates.closingRate, method: "Closing Spot", exposed: true };
                 }
                 if (asset.valuationBasis === 'AVG_30') {
-                    return { rateUsed: asset.rates.avg30, value: asset.carryingValueFC * asset.rates.avg30, method: "30-Day Avg" };
+                    return { rateUsed: asset.rates.avg30, value: asset.carryingValueFC * asset.rates.avg30, method: "30-Day Avg", exposed: true };
                 }
 
                 // 2. Default IAS 21 Logic
+                // Monetary items: closing rate (IAS 21.23a)
                 if (asset.monetary) {
-                    return {
-                        rateUsed: asset.rates.closingRate,
-                        value: asset.carryingValueFC * asset.rates.closingRate,
-                        method: "Closing Rate (IAS 21)"
-                    };
+                    return { rateUsed: asset.rates.closingRate, value: asset.carryingValueFC * asset.rates.closingRate, method: "Closing Rate (IAS 21)", exposed: true };
                 }
-
-                return {
-                    rateUsed: asset.rates.purchaseSpot,
-                    value: asset.carryingValueFC * asset.rates.purchaseSpot,
-                    method: "Historical Rate (IAS 21)"
-                };
-            }, []);
+                // Goodwill on acquiring a foreign operation is an asset of that operation: closing rate (IAS 21.47)
+                if (asset.assetType === 'GOODWILL') {
+                    return { rateUsed: asset.rates.closingRate, value: asset.carryingValueFC * asset.rates.closingRate, method: "Closing Rate (IAS 21.47)", exposed: true };
+                }
+                // Non-monetary items at historical cost: rate at transaction date (IAS 21.23b)
+                return { rateUsed: asset.rates.purchaseSpot, value: asset.carryingValueFC * asset.rates.purchaseSpot, method: "Historical Rate (IAS 21)", exposed: false };
+            }, [reportingCurrency]);
 
             // --- Aggregates for Dashboard ---
             const dashboardData = useMemo(() => {
@@ -650,6 +704,7 @@
                 let sensitivity = { plus1: 0, minus1: 0, plus5: 0, minus5: 0 };
                 let highRiskCount = 0;
 
+                let staleCount = 0;
                 assets.forEach(asset => {
                     const valuation = calculateValuation(asset);
                     totalValue += valuation.value;
@@ -657,22 +712,16 @@
                     const historicalVal = asset.carryingValueFC * asset.rates.purchaseSpot;
                     totalOriginalCost += historicalVal;
 
-                    if (asset.monetary) {
-                        const baseVal = asset.carryingValueFC * asset.rates.closingRate;
-                        sensitivity.plus1 += baseVal * 1.01;
-                        sensitivity.minus1 += baseVal * 0.99;
-                        sensitivity.plus5 += baseVal * 1.05;
-                        sensitivity.minus5 += baseVal * 0.95;
-                    } else {
-                        const staticVal = asset.carryingValueFC * asset.rates.purchaseSpot;
-                        sensitivity.plus1 += staticVal;
-                        sensitivity.minus1 += staticVal;
-                        sensitivity.plus5 += staticVal;
-                        sensitivity.minus5 += staticVal;
-                    }
+                    // Shock the same value the registry reports, so the sensitivity centre equals the baseline
+                    const k = valuation.exposed ? 1 : 0;
+                    sensitivity.plus1 += valuation.value * (1 + 0.01 * k);
+                    sensitivity.minus1 += valuation.value * (1 - 0.01 * k);
+                    sensitivity.plus5 += valuation.value * (1 + 0.05 * k);
+                    sensitivity.minus5 += valuation.value * (1 - 0.05 * k);
 
                     const risk = getRiskScore(asset.rates.volatility);
                     if (risk.label === 'High') highRiskCount++;
+                    if (asset.ratesCurrency && asset.ratesCurrency !== reportingCurrency) staleCount++;
                 });
 
                 return {
@@ -680,9 +729,10 @@
                     translationImpact: totalValue - totalOriginalCost,
                     sensitivity,
                     highRiskCount,
+                    staleCount,
                     assetCount: assets.length
                 };
-            }, [assets, calculateValuation]);
+            }, [assets, calculateValuation, reportingCurrency]);
 
             return (
                 <div className="min-h-screen bg-slate-50 p-4 md:p-8 max-w-7xl mx-auto">
@@ -693,19 +743,30 @@
                                 <Icons.Globe size={28} className="text-blue-600" />
                                 Finverse <span className="text-slate-400 font-light">Asset Valuator</span>
                             </h1>
-                            <p className="text-xs text-slate-500 font-medium tracking-wide mt-1 uppercase">IAS 21 compliant translation engine</p>
+                            <p className="text-xs text-slate-500 font-medium tracking-wide mt-1 uppercase">IAS 21 translation engine</p>
                         </div>
                         <div className="flex gap-4">
                             <div className="text-right">
                                 <div className="text-[10px] font-bold text-slate-400 uppercase">Reporting Currency</div>
                                 <select 
                                     value={reportingCurrency} 
-                                    onChange={(e) => setReportingCurrency(e.target.value)} 
+                                    onChange={(e) => changeCurrency(e.target.value)} 
                                     className="bg-transparent font-bold text-slate-800 text-right outline-none cursor-pointer"
                                     disabled={isLocked}
                                 >
                                     {CURRENCIES.map(c => <option key={c} value={c}>{c}</option>)}
                                 </select>
+                            </div>
+                            <div className="text-right border-l border-slate-200 pl-4">
+                                <div className="text-[10px] font-bold text-slate-400 uppercase">Reporting Date</div>
+                                <input type="date" value={reportingDate} disabled={isLocked}
+                                    max={new Date().toISOString().split('T')[0]}
+                                    onChange={(e) => setReportingDate(e.target.value)}
+                                    className="bg-transparent text-xs font-bold text-slate-800 text-right outline-none" />
+                                <button onClick={() => refreshRates(reportingCurrency, reportingDate)} disabled={isLocked || loading}
+                                    className="block ml-auto text-[10px] text-blue-600 hover:underline disabled:opacity-40">
+                                    {loading ? 'Refreshing…' : 'Refresh rates'}
+                                </button>
                             </div>
                             <div className="text-right border-l border-slate-200 pl-4">
                                 <div className="text-[10px] font-bold text-slate-400 uppercase">Controls</div>
@@ -735,6 +796,11 @@
                         </button>
                     </div>
 
+                    {refreshNote && <div className="mb-4 text-xs text-slate-500">{refreshNote}</div>}
+                    <p className="mb-4 text-[11px] text-slate-400">
+                        Applies IAS 21 rules for foreign-currency items (21.23) and goodwill of foreign operations (21.47). Consolidating a foreign
+                        operation's full statements (21.39) would translate all its assets at the closing rate. Demo rates are fixed sample values.
+                    </p>
                     {/* Content Area */}
                     {activeTab === 'dashboard' ? (
                         <Dashboard 
