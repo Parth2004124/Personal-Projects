@@ -184,33 +184,39 @@
  * STATE & DATA
  * ==========================================
  */
-const DEFAULT_FLOWS = {
-    'Base': [25000, 30000, 35000, 40000, 45000],
-    'Optimistic': [30000, 40000, 50000, 60000, 70000],
-    'Pessimistic': [15000, 20000, 20000, 25000, 25000]
+// Default case: Maruti Suzuki's Kharkhoda plant, Rs crore.
+// Published inputs: total investment INR 35,000 crore; capacity 0.5 million units scaling to 1 million
+// (Maruti Suzuki press release, 2 Jul 2026). Net sales per unit about Rs 7.20 lakh (FY2025-26 net sales
+// INR 1,743,695 million / 24,22,713 units, a rough proxy for realisation) and a 12% operating margin
+// (Screener, FY2026). Annual cash flow = units x Rs 7.20 lakh x 12%, less 25% tax = Rs 648 crore per
+// lakh units. Assumed, not published: the ramp-up path, the 15-year horizon, the 11% discount rate,
+// and that all Kharkhoda output is incremental. Each scenario changes only the ramp-up.
+const CR_PER_LAKH_UNITS = 648;
+const RAMPS = {
+    'Base ramp': [5, 6, 7, 8, 9, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10],   // lakh units a year
+    'Fast ramp': [6, 8, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10, 10],
+    'Slow ramp': [4, 5, 5, 6, 6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 7]
 };
+const toFlows = (units) => units.map(u => u * CR_PER_LAKH_UNITS);
+const DEFAULT_FLOWS = Object.fromEntries(Object.entries(RAMPS).map(([k, v]) => [k, toFlows(v)]));
 
 let appState = {
-    projectName: "New CapEx Project",
-    manager: "Finance Team",
-    currency: "$",
+    projectName: "Maruti Suzuki Kharkhoda plant",
+    manager: "Inputs: Maruti Suzuki, 2 Jul 2026 & FY2025-26 results",
+    currency: "₹ cr ",
     salvageValue: 0,
     taxRate: 25,
-    inflationRate: 2,
+    inflationRate: 4,
     
     currentScenarioIndex: 0,
-    scenarioNames: ['Base', 'Optimistic', 'Pessimistic'],
+    scenarioNames: Object.keys(RAMPS),
     
-    investment: 100000,
-    wacc: 10,
-    years: 5,
+    investment: 35000,
+    wacc: 11,
+    years: 15,
     
-    // Stores flows as array of arrays: [ [base_flows], [opt_flows], [pess_flows] ]
-    scenarioFlows: [
-        [25000, 30000, 35000, 40000, 45000],
-        [30000, 40000, 50000, 60000, 70000],
-        [15000, 20000, 20000, 25000, 25000]
-    ]
+    // Stores flows as array of arrays: [ [base_flows], [fast_flows], [slow_flows] ]
+    scenarioFlows: Object.values(RAMPS).map(toFlows)
 };
 
 let chartInstance = null;
@@ -729,7 +735,7 @@ function signChanges(values) {
 }
 
 function renderResults(npv, irr, payback, dPayback, pi, roi) {
-    const fmt = (v) => v.toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).replace('$', appState.currency);
+    const fmt = (v) => v.toLocaleString('en-IN', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).replace('$', appState.currency);
     
     document.getElementById('res-npv').innerText = fmt(npv);
     document.getElementById('res-npv').className = `text-2xl font-bold font-mono ${npv >= 0 ? 'text-amber-400' : 'text-red-400'}`;
@@ -867,7 +873,7 @@ function renderChart(labels, data) {
     });
 }
 
-function num(v) { return new Intl.NumberFormat('en-US').format(Math.round(v)); }
+function num(v) { return new Intl.NumberFormat('en-IN').format(Math.round(v)); }
 function resetApp() { if(confirm("Clear all data?")) location.reload(); }
 
 </script>
