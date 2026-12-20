@@ -124,8 +124,13 @@
             return new Date(dateStr).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
         };
 
-        // --- Mock Data for Demo ---
-        // Demo rates are fixed sample values quoted in INR (ratesCurrency); they are re-fetched if the reporting currency changes
+        // --- Default case: a year-end translation at published rates ---
+        // Balances recognised at the FY2025 year-end (28 Mar 2025, last RBI reference rate of the year) and
+        // reported at the FY2026 year-end (30 Mar 2026). USD, EUR, GBP and JPY rates are RBI reference rates
+        // (RBI Handbook of Statistics, Tables 222 and 223). AUD has no RBI reference rate, so its rates, and every
+        // 7- and 30-day average and volatility figure, come from Yahoo Finance daily closes up to 30 Mar 2026.
+        // The entities and balances are illustrative; rates are quoted in INR (ratesCurrency) and re-fetched if
+        // the reporting currency changes.
         const MOCK_ASSETS = [
             {
                 id: 'demo-1',
@@ -133,7 +138,7 @@
                 country: 'USA',
                 assetType: 'LOAN',
                 name: 'Intercompany Loan Tranche A',
-                purchaseDate: '2023-01-15',
+                purchaseDate: '2025-03-28',
                 carryingValueFC: 500000,
                 currency: 'USD',
                 valuationBasis: 'IAS21',
@@ -142,11 +147,11 @@
                 ratesCurrency: 'INR',
                 treatment: "Closing Rate (IAS 21)",
                 rates: {
-                    purchaseSpot: 81.50,
-                    closingRate: 83.45,
-                    avg7: 83.30,
-                    avg30: 83.15,
-                    volatility: 0.003
+                    purchaseSpot: 85.5814,
+                    closingRate: 94.6543,
+                    avg7: 94.2257,
+                    avg30: 92.2911,
+                    volatility: 0.0048
                 }
             },
             {
@@ -155,7 +160,7 @@
                 country: 'Germany',
                 assetType: 'PPE',
                 name: 'Berlin Data Center Equip.',
-                purchaseDate: '2022-06-10',
+                purchaseDate: '2025-03-28',
                 carryingValueFC: 1200000,
                 currency: 'EUR',
                 valuationBasis: 'HISTORICAL',
@@ -164,11 +169,11 @@
                 ratesCurrency: 'INR',
                 treatment: "Historical Rate (IAS 21)",
                 rates: {
-                    purchaseSpot: 85.20,
-                    closingRate: 90.10,
-                    avg7: 89.95,
-                    avg30: 89.50,
-                    volatility: 0.008
+                    purchaseSpot: 92.3246,
+                    closingRate: 109.0064,
+                    avg7: 108.5504,
+                    avg30: 107.189,
+                    volatility: 0.005
                 }
             },
             {
@@ -177,7 +182,7 @@
                 country: 'UK',
                 assetType: 'GOODWILL',
                 name: 'Acquisition Goodwill',
-                purchaseDate: '2021-11-01',
+                purchaseDate: '2025-03-28',
                 carryingValueFC: 750000,
                 currency: 'GBP',
                 valuationBasis: 'IAS21',
@@ -186,11 +191,11 @@
                 ratesCurrency: 'INR',
                 treatment: "Closing Rate (IAS 21.47)",
                 rates: {
-                    purchaseSpot: 102.50,
-                    closingRate: 105.80,
-                    avg7: 105.60,
-                    avg30: 105.20,
-                    volatility: 0.012
+                    purchaseSpot: 110.7389,
+                    closingRate: 125.6347,
+                    avg7: 125.3158,
+                    avg30: 123.4411,
+                    volatility: 0.0097
                 }
             },
             {
@@ -199,7 +204,7 @@
                 country: 'Japan',
                 assetType: 'CASH',
                 name: 'Operational Cash Float',
-                purchaseDate: '2023-09-01',
+                purchaseDate: '2025-03-28',
                 carryingValueFC: 25000000,
                 currency: 'JPY',
                 valuationBasis: 'CLOSING',
@@ -208,11 +213,11 @@
                 ratesCurrency: 'INR',
                 treatment: "Closing Rate (IAS 21)",
                 rates: {
-                    purchaseSpot: 0.56,
-                    closingRate: 0.54,
-                    avg7: 0.545,
-                    avg30: 0.55,
-                    volatility: 0.018 // High volatility simulation
+                    purchaseSpot: 0.5675,
+                    closingRate: 0.5925,
+                    avg7: 0.5891,
+                    avg30: 0.5843,
+                    volatility: 0.007
                 }
             },
             {
@@ -221,7 +226,7 @@
                 country: 'Australia',
                 assetType: 'INVESTMENT',
                 name: 'Strategic Equity Stake',
-                purchaseDate: '2023-03-20',
+                purchaseDate: '2025-03-28',
                 carryingValueFC: 300000,
                 currency: 'AUD',
                 valuationBasis: 'MANUAL',
@@ -231,11 +236,11 @@
                 monetary: false,
                 treatment: "Historical Rate (IAS 21)",
                 rates: {
-                    purchaseSpot: 53.50,
-                    closingRate: 54.20,
-                    avg7: 54.10,
-                    avg30: 53.90,
-                    volatility: 0.005
+                    purchaseSpot: 53.9636,
+                    closingRate: 64.5443,
+                    avg7: 65.237,
+                    avg30: 64.8884,
+                    volatility: 0.0069
                 }
             }
         ];
@@ -588,7 +593,7 @@
             // --- State ---
             const [activeTab, setActiveTab] = useState('dashboard');
             const [reportingCurrency, setReportingCurrency] = useState('INR');
-            const [reportingDate, setReportingDate] = useState(new Date().toISOString().split('T')[0]);
+            const [reportingDate, setReportingDate] = useState('2026-03-31'); // FY2026 year-end, matching the default rates
             
             // Core Data - Initialize with Mock Data
             const [assets, setAssets] = useState(MOCK_ASSETS);
@@ -799,7 +804,7 @@
                     {refreshNote && <div className="mb-4 text-xs text-slate-500">{refreshNote}</div>}
                     <p className="mb-4 text-[11px] text-slate-400">
                         Applies IAS 21 rules for foreign-currency items (21.23) and goodwill of foreign operations (21.47). Consolidating a foreign
-                        operation's full statements (21.39) would translate all its assets at the closing rate. Demo rates are fixed sample values.
+                        operation's full statements (21.39) would translate all its assets at the closing rate. Default rates: RBI reference rates for 28 Mar 2025 and 30 Mar 2026 (AUD, averages and volatility from Yahoo Finance).
                     </p>
                     {/* Content Area */}
                     {activeTab === 'dashboard' ? (
